@@ -14,10 +14,12 @@ const TILES_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">Ope
 const ATTR_OSM = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 const ATTR_ESRI = 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ';
 function proveedoresTiles(oscuro) {
+  // CARTO ya exige API key (devuelve mosaicos con marca de agua), por eso no se usa.
+  // El modo oscuro se logra con un filtro CSS (.tiles-oscuro) sobre mosaicos claros.
+  const cls = oscuro ? "tiles-oscuro" : "";
   return [
-    { url: oscuro ? TILES_OSCURO : TILES_CLARO, attr: TILES_ATTR, sub: "abcd" },
-    { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attr: ATTR_OSM, sub: "abc" },
-    { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", attr: ATTR_ESRI, sub: "abc" },
+    { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attr: ATTR_OSM, sub: "abc", cls },
+    { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", attr: ATTR_ESRI, sub: "abc", cls },
   ];
 }
 function agregarTilesConRespaldo(mapa, oscuro) {
@@ -27,7 +29,7 @@ function agregarTilesConRespaldo(mapa, oscuro) {
     if (capa) mapa.removeLayer(capa);
     const p = lista[i];
     errores = 0;
-    capa = L.tileLayer(p.url, { maxZoom: 18, subdomains: p.sub, attribution: p.attr });
+    capa = L.tileLayer(p.url, { maxZoom: 18, subdomains: p.sub, attribution: p.attr, className: p.cls });
     capa.on("tileerror", () => {
       errores++;
       if (errores >= 4 && i < lista.length - 1) { i++; poner(); }
@@ -318,4 +320,3 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
   cargarRuta();
   return mapa;
 }
-
