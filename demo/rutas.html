@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BÚHO · Rutas</title>
+  <meta name="theme-color" content="#26275f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="BÚHO">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="images/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="images/icon-192.png">
+  <script>try{if(localStorage.getItem("buho_tema")==="oscuro"){document.documentElement.dataset.tema="oscuro";}}catch(e){}</script>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-pagina="rutas">
+  <main class="app">
+    <h1 class="h-pagina">Rutas</h1>
+
+    <div class="rutas-grid">
+      <div>
+        <section class="tarjeta" aria-labelledby="t-actual">
+          <h2 id="t-actual">Ruta actual</h2>
+          <div id="ruta-actual"></div>
+        </section>
+
+        <section class="tarjeta" aria-labelledby="t-elegir">
+          <h2 id="t-elegir">Elegir ruta</h2>
+          <p class="subtitulo">Al iniciar, BÚHO monitorea tu cansancio durante todo el viaje.</p>
+          <div id="lista-rutas"></div>
+        </section>
+      </div>
+
+      <div>
+        <h2 class="h-seccion">Últimos viajes</h2>
+        <div id="lista-viajes"></div>
+        <p class="leyenda">Los viajes marcados como “ejemplo” son datos de muestra del demo. Los “real” se guardan al finalizar un monitoreo.</p>
+      </div>
+    </div>
+  </main>
+
+  <nav class="nav" id="nav" aria-label="Navegación principal"></nav>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="datos.js"></script>
+  <script src="mapa-real.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

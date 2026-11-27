@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BÚHO · Historial</title>
+  <meta name="theme-color" content="#26275f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="BÚHO">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="images/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="images/icon-192.png">
+  <script>try{if(localStorage.getItem("buho_tema")==="oscuro"){document.documentElement.dataset.tema="oscuro";}}catch(e){}</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-pagina="historial">
+  <main class="app">
+    <div class="historial-cab">
+      <h1 class="h-pagina" style="margin-bottom:0">Historial</h1>
+      <div class="historial-acciones">
+        <button type="button" class="btn btn-borde btn-mini" id="btn-descargar-csv">Descargar CSV</button>
+        <button type="button" class="btn btn-primario btn-mini" id="btn-imprimir-reporte">Guardar PDF</button>
+      </div>
+    </div>
+
+    <section class="tarjeta" aria-label="Resumen general">
+      <div class="resumen-grid">
+        <div><strong id="h-viajes">0</strong><span>Viajes</span></div>
+        <div><strong id="h-alertas">0</strong><span>Alertas</span></div>
+        <div><strong id="h-prom">0</strong><span>Alertas por viaje</span></div>
+      </div>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="t-frec">
+      <h2 id="t-frec">Frecuencia de somnolencia</h2>
+      <p class="subtitulo">Analiza en qué horarios o meses se concentran tus alertas de fatiga.</p>
+      <div class="segmentado" role="group" aria-label="Tipo de gráfico">
+        <button type="button" data-modo="hora" aria-pressed="true">Por hora</button>
+        <button type="button" data-modo="mes" aria-pressed="false">Por mes</button>
+      </div>
+      <div class="grafico" id="grafico" role="img" aria-label="Gráfico de alertas"></div>
+      <p class="interpreta" id="interpreta" aria-live="polite"></p>
+      <p class="leyenda">Cada barra muestra su cantidad de alertas encima. La barra roja es el valor más alto. Incluye viajes de ejemplo.</p>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="t-desglose">
+      <h2 id="t-desglose">Distribución por señal detectada</h2>
+      <p class="subtitulo">Proporción acumulada de indicadores de fatiga y distracción en cabina.</p>
+      <div class="desglose-lista" id="desglose-senales"></div>
+      <div class="rec-preventiva" id="rec-preventiva">
+        <div>
+          <strong class="rec-titulo">Recomendación preventiva BÚHO</strong>
+          <p id="rec-texto">Analizando tu patrón de conducción…</p>
+        </div>
+        <button type="button" class="btn btn-primario btn-mini" id="btn-aplicar-sens-rec">Activar sensibilidad Alta (1.0 s)</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="nav" id="nav" aria-label="Navegación principal"></nav>
+  <script src="datos.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
