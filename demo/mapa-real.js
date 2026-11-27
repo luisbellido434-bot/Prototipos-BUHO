@@ -1,7 +1,3 @@
-// ===== BÚHO · mapa real =====
-// Leaflet + OpenStreetMap/CARTO (mapa), Nominatim (buscador de destinos) y OSRM (ruta por carretera).
-// Todo gratuito y sin claves. Se carga DESPUÉS de datos.js y vendor/leaflet y ANTES de app.js.
-// Si Leaflet no cargó, renderizarMapaRuta cae al mapa SVG esquemático de datos.js.
 
 const OSRM_URL = "https://router.project-osrm.org/route/v1/driving/";
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/";
@@ -13,7 +9,8 @@ const TILES_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">Ope
 function parseCoordsRuta(r) {
   const n = String((r && r.coords) || "").match(/-?\d+(?:\.\d+)?/g);
   if (!n || n.length < 4) return null;
-  const v = n.map(Number);
+  const v = n.slice(0, 4).map(Number);
+  if (v.some((x) => !Number.isFinite(x))) return null;
   return { o: [v[0], v[1]], d: [v[2], v[3]] };
 }
 const coordsTexto = (o, d) => `${o[0].toFixed(5)}, ${o[1].toFixed(5)} → ${d[0].toFixed(5)}, ${d[1].toFixed(5)}`;
@@ -27,6 +24,7 @@ function distKm(a, b) {
 
 // Distancias acumuladas (km) a lo largo de la polilínea
 function acumularRuta(pts) {
+  if (!Array.isArray(pts) || !pts.length) return [0];
   const acum = [0];
   for (let i = 1; i < pts.length; i++) acum.push(acum[i - 1] + distKm(pts[i - 1], pts[i]));
   return acum;
@@ -34,7 +32,8 @@ function acumularRuta(pts) {
 
 // Posición interpolada sobre la ruta para una fracción 0..1 del recorrido
 function posicionEnRuta(pts, acum, fraccion) {
-  if (!pts.length) return null;
+  if (!Array.isArray(pts) || !pts.length) return null;
+  if (pts.length === 1 || !Array.isArray(acum) || acum.length < 2) return pts[0];
   const total = acum[acum.length - 1] || 1;
   const objetivo = Math.max(0, Math.min(1, fraccion)) * total;
   let i = 1;
@@ -45,7 +44,7 @@ function posicionEnRuta(pts, acum, fraccion) {
 }
 
 function submuestrear(pts, max) {
-  if (pts.length <= max) return pts;
+  if (!Array.isArray(pts) || pts.length <= max || max < 2) return pts;
   const paso = (pts.length - 1) / (max - 1), out = [];
   for (let i = 0; i < max; i++) out.push(pts[Math.round(i * paso)]);
   return out;
@@ -57,16 +56,17 @@ async function obtenerGeometriaRuta(r) {
   const c = parseCoordsRuta(r);
   if (!c) return null;
   const clave = c.o.join(",") + ">" + c.d.join(",");
-  const cache = leerJSON("buho_rutaGeom", null);
-  if (cache && cache.clave === clave && cache.pts && cache.pts.length > 1) return cache;
+  const cache = typeof leerJSON === "function" ? leerJSON("buho_rutaGeom", null) : null;
+  if (cache && cache.clave === clave && Array.isArray(cache.pts) && cache.pts.length > 1) return cache;
+
+  const ctrl = new AbortController();
+  const corte = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const ctrl = new AbortController();
-    const corte = setTimeout(() => ctrl.abort(), 15000);
     const res = await fetch(`${OSRM_URL}${c.o[1]},${c.o[0]};${c.d[1]},${c.d[0]}?overview=full&geometries=geojson`, { signal: ctrl.signal });
-    clearTimeout(corte);
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    const ru = data.routes && data.routes[0];
-    if (!ru) throw new Error("sin ruta");
+    const ru = data && data.routes && data.routes[0];
+    if (!ru || !ru.geometry || !Array.isArray(ru.geometry.coordinates)) throw new Error("sin ruta");
     const out = {
       clave,
       pts: submuestrear(ru.geometry.coordinates.map(([lo, la]) => [la, lo]), 900),
@@ -74,26 +74,46 @@ async function obtenerGeometriaRuta(r) {
       min: Math.max(1, Math.round(ru.duration / 60)),
       real: true,
     };
-    guardarJSON("buho_rutaGeom", out);
+    if (typeof guardarJSON === "function") guardarJSON("buho_rutaGeom", out);
     return out;
   } catch (e) {
     const km = Math.max(1, Math.round(distKm(c.o, c.d) * 1.3));
-    return { clave, pts: [c.o, c.d], km, min: Math.round((km / 55) * 60), real: false };
+    return { clave, pts: [c.o, c.d], km, min: Math.max(1, Math.round((km / 55) * 60)), real: false };
+  } finally {
+    clearTimeout(corte);
   }
 }
 
 // ---- Mapa de ruta interactivo ----
 function renderizarMapaRuta(contenedor, opciones = {}) {
-  if (!contenedor) return;
-  if (typeof L === "undefined") return renderizarMapaRutaSVG(contenedor, opciones);
+  if (!contenedor) return null;
+  if (typeof contenedor._buhoLimpiar === "function") {
+    contenedor._buhoLimpiar();
+    contenedor._buhoLimpiar = null;
+  }
+  if (typeof L === "undefined") {
+    return typeof renderizarMapaRutaSVG === "function" ? renderizarMapaRutaSVG(contenedor, opciones) : null;
+  }
 
   const interactivo = opciones.interactivo !== false;
   const buscador = interactivo && !!opciones.permitirCambio;   // buscador solo en Inicio
   const guardarEleccion = !!opciones.permitirCambio;
 
-  let r = { ...resolverRutaMapa(opciones.ruta) };
-  if (!parseCoordsRuta(r)) r = { ...RUTAS[1], enCurso: !!r.enCurso };
+  const rutaBase = (Array.isArray(RUTAS) && (RUTAS[1] || RUTAS[0])) || {
+    origen: "Lima",
+    destino: "Callao",
+    coords: "-12.0464, -77.0428 → -12.0566, -77.1181",
+    km: 14,
+    min: 30,
+    duracion: "30 min",
+    riesgo: "bajo",
+  };
+  let r = typeof resolverRutaMapa === "function" ? { ...resolverRutaMapa(opciones.ruta) } : { ...rutaBase };
+  if (!parseCoordsRuta(r)) r = { ...rutaBase, enCurso: !!r.enCurso };
+
   let token = 0, gpsTexto = "";
+  const ciclo = new AbortController();
+  const { signal } = ciclo;
 
   contenedor.classList.add("mapa-real");
   contenedor.innerHTML = `
@@ -113,10 +133,12 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
     </div>`;
 
   const el = (s) => contenedor.querySelector(s);
-  const oscuro = typeof esTemaOscuro === "function" && esTemaOscuro();
+  const obtenerOscuro = () => typeof esTemaOscuro === "function" && esTemaOscuro();
+  let oscuro = obtenerOscuro();
+
   const mapa = L.map(el(".mapa-leaflet"), { zoomControl: false, preferCanvas: true, minZoom: 4 }).setView([-10, -76], 5);
   if (interactivo) L.control.zoom({ position: "topright", zoomInTitle: "Acercar", zoomOutTitle: "Alejar" }).addTo(mapa);
-  L.tileLayer(oscuro ? TILES_OSCURO : TILES_CLARO, { maxZoom: 18, subdomains: "abcd", attribution: TILES_ATTR }).addTo(mapa);
+  const capaTiles = L.tileLayer(oscuro ? TILES_OSCURO : TILES_CLARO, { maxZoom: 18, subdomains: "abcd", attribution: TILES_ATTR }).addTo(mapa);
 
   const icono = (clase) => L.divIcon({ className: "", html: `<span class="mapa-pin ${clase}"></span>`, iconSize: [18, 18], iconAnchor: [9, 9] });
   const mkOrigen = L.marker([0, 0], { icon: icono("pin-o"), keyboard: false }).addTo(mapa);
@@ -126,17 +148,27 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
   const lineaBorde = L.polyline([], { color: oscuro ? "#0f1420" : "#ffffff", weight: 9, opacity: 0.9, lineCap: "round" }).addTo(mapa);
   const linea = L.polyline([], { color: oscuro ? "#7e88ff" : "#26275f", weight: 5, lineCap: "round" }).addTo(mapa);
 
+  const calcRiesgo = (min) => (typeof riesgoPorMinutos === "function" ? riesgoPorMinutos(min) : min > 240 ? "alto" : min > 90 ? "medio" : "bajo");
+  const calcDuracion = (min) => (typeof fmtDuracion === "function" ? fmtDuracion(min) : `${min} min`);
+
   function pintarDatos() {
+    if (signal.aborted) return;
     const min = r.min || 0;
-    const riesgo = r.riesgo || (min ? riesgoPorMinutos(min) : "medio");
+    const riesgo = r.riesgo || (min ? calcRiesgo(min) : "medio");
     const clase = riesgo === "bajo" ? "tag-ok" : riesgo === "medio" ? "tag-aviso" : "tag-alerta";
     const t = el(".mapa-ruta-titulo");
     if (t) t.textContent = r.origen + " → " + r.destino;
-    el(".mapa-datos").innerHTML = r.calculando
-      ? `<span>Calculando ruta…</span>`
-      : `<strong>${r.km} km</strong><span>· ${r.duracion}</span>${gpsTexto ? `<span class="mapa-gps-tag">· ${gpsTexto}</span>` : ""}`;
-    el(".mapa-acciones-pie").innerHTML =
-      `<span class="tag ${clase}">Riesgo ${riesgo}</span>` + (opciones.enlaceRutas ? `<a href="rutas.html" class="mapa-link">Rutas ›</a>` : "");
+    const datosEl = el(".mapa-datos");
+    if (datosEl) {
+      datosEl.innerHTML = r.calculando
+        ? `<span>Calculando ruta…</span>`
+        : `<strong>${r.km} km</strong><span>· ${r.duracion}</span>${gpsTexto ? `<span class="mapa-gps-tag">· ${gpsTexto}</span>` : ""}`;
+    }
+    const pieEl = el(".mapa-acciones-pie");
+    if (pieEl) {
+      pieEl.innerHTML =
+        `<span class="tag ${clase}">Riesgo ${riesgo}</span>` + (opciones.enlaceRutas ? `<a href="rutas.html" class="mapa-link">Rutas ›</a>` : "");
+    }
     mkOrigen.setTooltipContent(r.origen);
     mkDestino.setTooltipContent(r.destino);
     const es = document.getElementById("estado-sistema");
@@ -146,23 +178,24 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
   // Calcula la carretera real, la dibuja y actualiza km / tiempo / riesgo
   async function cargarRuta(ajustar = true) {
     const c = parseCoordsRuta(r);
+    if (!c || signal.aborted) return;
     const mi = ++token;
     mkOrigen.setLatLng(c.o);
     mkDestino.setLatLng(c.d);
     r.calculando = true;
     pintarDatos();
     const geo = await obtenerGeometriaRuta(r);
-    if (mi !== token) return;                      // llegó una búsqueda más nueva
+    if (mi !== token || signal.aborted || !geo) return; // llegó una búsqueda más nueva o se desmontó
     r.calculando = false;
     r.km = geo.km;
     r.min = geo.min;
-    r.duracion = fmtDuracion(geo.min);
-    r.riesgo = riesgoPorMinutos(geo.min);
+    r.duracion = calcDuracion(geo.min);
+    r.riesgo = calcRiesgo(geo.min);
     lineaBorde.setLatLngs(geo.pts);
     linea.setLatLngs(geo.pts);
     linea.setStyle({ dashArray: geo.real ? null : "8 8" });
     if (ajustar) mapa.fitBounds(L.latLngBounds(geo.pts), { padding: [48, 48], maxZoom: 12 });
-    if (guardarEleccion) {
+    if (guardarEleccion && typeof guardarJSON === "function") {
       const { calculando, enCurso, ...limpia } = r;
       guardarJSON("buho_rutaElegida", limpia);
     }
@@ -170,13 +203,13 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
   }
 
   function fijarDestino(lat, lon, nombre) {
-    const o = parseCoordsRuta(r).o;
-    r = { origen: r.origen, destino: nombre, via: "", coords: coordsTexto(o, [lat, lon]), enCurso: r.enCurso };
+    const actual = parseCoordsRuta(r) || parseCoordsRuta(rutaBase);
+    r = { origen: r.origen, destino: nombre, via: "", coords: coordsTexto(actual.o, [lat, lon]), enCurso: r.enCurso };
     cargarRuta();
   }
   function fijarOrigen(lat, lon, nombre) {
-    const d = parseCoordsRuta(r).d;
-    r = { origen: nombre, destino: r.destino, via: "", coords: coordsTexto([lat, lon], d), enCurso: r.enCurso };
+    const actual = parseCoordsRuta(r) || parseCoordsRuta(rutaBase);
+    r = { origen: nombre, destino: r.destino, via: "", coords: coordsTexto([lat, lon], actual.d), enCurso: r.enCurso };
     cargarRuta();
   }
   function elegirPreset(p) {
@@ -188,19 +221,30 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
 
   // Pone nombre real a un punto tocado en el mapa (geocodificación inversa)
   async function nombrarPunto(lat, lon) {
+    const ctrl = new AbortController();
+    const corte = setTimeout(() => ctrl.abort(), 8000);
     try {
-      const res = await fetch(`${NOMINATIM_URL}reverse?format=jsonv2&zoom=10&accept-language=es&lat=${lat}&lon=${lon}`);
+      const res = await fetch(`${NOMINATIM_URL}reverse?format=jsonv2&zoom=10&accept-language=es&lat=${lat}&lon=${lon}`, { signal: ctrl.signal });
+      if (!res.ok) throw new Error("HTTP " + res.status);
       const d = await res.json();
       const a = d.address || {};
       return a.city || a.town || a.village || a.county || a.state || nombreCorto(d.display_name) || "Punto en el mapa";
-    } catch (e) { return "Punto en el mapa"; }
+    } catch (e) {
+      return "Punto en el mapa";
+    } finally {
+      clearTimeout(corte);
+    }
   }
   async function destinoDesdePunto(lat, lon) {
     fijarDestino(lat, lon, "Punto en el mapa");
+    const coordsEsperadas = r.coords;
     const nombre = await nombrarPunto(lat, lon);
-    if (parseCoordsRuta(r) && r.destino === "Punto en el mapa") {
+    if (!signal.aborted && r.coords === coordsEsperadas && r.destino === "Punto en el mapa") {
       r.destino = nombre;
-      if (guardarEleccion && !r.calculando) { const { calculando, enCurso, ...l } = r; guardarJSON("buho_rutaElegida", l); }
+      if (guardarEleccion && !r.calculando && typeof guardarJSON === "function") {
+        const { calculando, enCurso, ...l } = r;
+        guardarJSON("buho_rutaElegida", l);
+      }
       pintarDatos();
     }
   }
@@ -211,9 +255,9 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
   }
 
   // ---- Buscador de destinos ----
+  let temporizador = null, abortBusqueda = null;
   if (buscador) {
     const input = el(".mapa-input"), lista = el(".mapa-sug");
-    let temporizador, resultados = [];
     const cerrar = () => { lista.hidden = true; input.setAttribute("aria-expanded", "false"); };
     const abrir = () => { lista.hidden = false; input.setAttribute("aria-expanded", "true"); };
     const fila = (titulo, detalle, alElegir) => {
@@ -229,25 +273,32 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
     const cabecera = (t) => { const li = document.createElement("li"); li.className = "cab"; li.textContent = t; return li; };
 
     function mostrarPresets() {
+      const presets = Array.isArray(RUTAS) ? RUTAS : [];
       lista.replaceChildren(cabecera("Rutas frecuentes"));
-      RUTAS.forEach((p) => lista.appendChild(fila(p.origen + " → " + p.destino, p.km + " km · " + p.duracion, () => { input.value = ""; elegirPreset(p); })));
+      presets.forEach((p) => lista.appendChild(fila(p.origen + " → " + p.destino, p.km + " km · " + p.duracion, () => { input.value = ""; elegirPreset(p); })));
       abrir();
     }
     function mostrarResultados(items) {
-      resultados = items;
-      lista.replaceChildren(...(items.length
-        ? items.map((it) => fila(nombreCorto(it.display_name), it.display_name.split(",").slice(1, 4).join(",").trim(),
+      const validos = Array.isArray(items) ? items : [];
+      lista.replaceChildren(...(validos.length
+        ? validos.map((it) => fila(nombreCorto(it.display_name), String(it.display_name || "").split(",").slice(1, 4).join(",").trim(),
             () => { input.value = ""; fijarDestino(Number(it.lat), Number(it.lon), nombreCorto(it.display_name)); }))
         : [fila("Sin resultados en Perú", "Prueba con otro nombre o toca el mapa", null)]));
       abrir();
     }
     async function buscar(q) {
+      if (abortBusqueda) abortBusqueda.abort();
+      abortBusqueda = new AbortController();
+      const ctrlLocal = abortBusqueda;
       lista.replaceChildren(fila("Buscando…", "", null)); abrir();
       try {
-        const res = await fetch(`${NOMINATIM_URL}search?format=jsonv2&countrycodes=pe&limit=6&accept-language=es&q=${encodeURIComponent(q)}`);
-        if (input.value.trim() !== q) return;
-        mostrarResultados(await res.json());
+        const res = await fetch(`${NOMINATIM_URL}search?format=jsonv2&countrycodes=pe&limit=6&accept-language=es&q=${encodeURIComponent(q)}`, { signal: ctrlLocal.signal });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        if (signal.aborted || input.value.trim() !== q) return;
+        mostrarResultados(data);
       } catch (e) {
+        if ((e && e.name === "AbortError") || signal.aborted || input.value.trim() !== q) return;
         lista.replaceChildren(fila("No se pudo buscar", "Revisa tu conexión o elige una ruta frecuente", null)); abrir();
       }
     }
@@ -255,7 +306,11 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
     input.addEventListener("input", () => {
       clearTimeout(temporizador);
       const q = input.value.trim();
-      if (q.length < 3) { mostrarPresets(); return; }
+      if (q.length < 3) {
+        if (abortBusqueda) abortBusqueda.abort();
+        mostrarPresets();
+        return;
+      }
       temporizador = setTimeout(() => buscar(q), 450);
     });
     input.addEventListener("keydown", (e) => {
@@ -266,24 +321,72 @@ function renderizarMapaRuta(contenedor, opciones = {}) {
         if (primero) primero.click();
       }
     });
-    document.addEventListener("click", (e) => { if (!el(".mapa-busca").contains(e.target)) cerrar(); });
+    document.addEventListener("click", (e) => {
+      const caja = el(".mapa-busca");
+      if (caja && !caja.contains(e.target)) cerrar();
+    }, { signal });
   }
 
   // ---- Botón GPS: tu ubicación pasa a ser el origen ----
   const btnGps = el(".mapa-gps");
+  let ubicandoGps = false;
   if (btnGps) btnGps.addEventListener("click", () => {
+    if (ubicandoGps) return;
     if (!("geolocation" in navigator)) { gpsTexto = "GPS no disponible"; pintarDatos(); return; }
+    ubicandoGps = true;
     gpsTexto = "Ubicando…"; pintarDatos();
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        ubicandoGps = false;
+        if (signal.aborted) return;
         gpsTexto = "GPS ✓";
         if (guardarEleccion) fijarOrigen(pos.coords.latitude, pos.coords.longitude, "Mi ubicación");
         else { mapa.setView([pos.coords.latitude, pos.coords.longitude], 13); pintarDatos(); }
       },
-      () => { gpsTexto = "GPS sin permiso"; pintarDatos(); },
+      () => {
+        ubicandoGps = false;
+        if (signal.aborted) return;
+        gpsTexto = "GPS sin permiso";
+        pintarDatos();
+      },
       { timeout: 8000, enableHighAccuracy: true }
     );
   });
+
+  // ---- Sincronización de tema claro/oscuro y redimensionado ----
+  let obsTema = null;
+  if (typeof MutationObserver !== "undefined") {
+    obsTema = new MutationObserver(() => {
+      const nuevoOscuro = obtenerOscuro();
+      if (nuevoOscuro === oscuro) return;
+      oscuro = nuevoOscuro;
+      capaTiles.setUrl(oscuro ? TILES_OSCURO : TILES_CLARO);
+      lineaBorde.setStyle({ color: oscuro ? "#0f1420" : "#ffffff" });
+      linea.setStyle({ color: oscuro ? "#7e88ff" : "#26275f" });
+    });
+    obsTema.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "data-tema"] });
+    if (document.body) obsTema.observe(document.body, { attributes: true, attributeFilter: ["class", "data-theme", "data-tema"] });
+  }
+
+  let obsResize = null;
+  if (typeof ResizeObserver !== "undefined") {
+    obsResize = new ResizeObserver(() => { if (!signal.aborted) mapa.invalidateSize(); });
+    obsResize.observe(contenedor);
+  }
+
+  contenedor._buhoLimpiar = () => {
+    ciclo.abort();
+    clearTimeout(temporizador);
+    if (abortBusqueda) abortBusqueda.abort();
+    if (obsTema) obsTema.disconnect();
+    if (obsResize) obsResize.disconnect();
+    mapa.remove();
+  };
+
+  setTimeout(() => { if (!signal.aborted) mapa.invalidateSize(); }, 0);
+  cargarRuta();
+  return mapa;
+}
 
   setTimeout(() => mapa.invalidateSize(), 0);
   cargarRuta();
