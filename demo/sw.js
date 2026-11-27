@@ -1,4 +1,4 @@
-const CACHE_NAME = "buho-webapp-v4";
+const CACHE_NAME = "buho-webapp-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
