@@ -1,4 +1,5 @@
 /* ===== BÚHO · Aplicación Web Responsive & PWA ===== */
+/* ===== BÚHO · Aplicación Web Responsive & PWA ===== */
 :root {
   --navy: #26275f;
   --navy-dark: #1b1c47;
@@ -1495,3 +1496,6 @@ html[data-tema="oscuro"] .mapa-sug li:hover { background: rgba(126, 136, 255, 0.
   line-height: 1.42;
   max-width: 540px;
 }
+
+/* Modo oscuro del mapa: filtro sobre mosaicos claros */
+.leaflet-tile-pane .tiles-oscuro { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
